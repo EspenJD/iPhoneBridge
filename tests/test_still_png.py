@@ -18,17 +18,23 @@ class StillPNGTests(unittest.TestCase):
         if not shutil.which("clang++"):
             raise unittest.SkipTest("clang++ unavailable")
         cls.work = tempfile.TemporaryDirectory()
-        cls.binary = Path(cls.work.name) / "still-png-harness"
+        cls.binary = cls.build("still-png-harness", "undefined")
+
+    @classmethod
+    def build(cls, name, sanitizers):
+        binary = Path(cls.work.name) / name
         subprocess.run(["clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
-                        "-fsanitize=undefined,address", "-fno-sanitize-recover=all",
+                        f"-fsanitize={sanitizers}", "-fno-sanitize-recover=all",
+                        "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG",
                         "-I", str(ROOT / "device/include"), str(ROOT / "tests/still_png_harness.cpp"),
-                        "-lz", "-o", str(cls.binary)], check=True, timeout=60)
+                        "-lz", "-o", str(binary)], check=True, timeout=60)
+        return binary
 
     @classmethod
     def tearDownClass(cls):
         cls.work.cleanup()
 
-    def check(self, image, padding=0):
+    def check(self, image, padding=0, binary=None):
         width, height = image.size
         packed = image.tobytes("raw", "BGRX")
         # Capture rows are padded; poison the padding and alpha so a leak changes pixels.
@@ -37,7 +43,7 @@ class StillPNGTests(unittest.TestCase):
         raw.write_bytes(rows)
         for turns in range(4):
             with self.subTest(size=image.size, turns=turns):
-                subprocess.run([str(self.binary), str(raw), str(png), str(width), str(height),
+                subprocess.run([str(binary or self.binary), str(raw), str(png), str(width), str(height),
                                 str(width * 4 + padding), str(turns)], check=True, timeout=30)
                 with Image.open(png) as decoded:
                     decoded.load()
@@ -51,6 +57,21 @@ class StillPNGTests(unittest.TestCase):
         for width, height in ((1, 1), (2, 3), (15, 12), (16, 13), (17, 11), (33, 50), (64, 200)):
             image = Image.frombytes("RGB", (width, height), source.randbytes(width * height * 3))
             self.check(image, padding=(-width * 4) % 64)
+
+    def test_no_memory_error_under_address_sanitizer(self):
+        # Xcode 26.3's runtime deadlocks before main on newer macOS, whatever the program does.
+        empty = Path(self.work.name) / "empty"
+        subprocess.run(["clang++", "-x", "c++", "-fsanitize=address", "-o", str(empty), "-"],
+                       input=b"int main() {}", check=True, timeout=60)
+        try:
+            subprocess.run([str(empty)], check=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            self.skipTest("This toolchain's AddressSanitizer cannot start any program on this macOS")
+        binary = self.build("still-png-address-harness", "undefined,address")
+        source = random.Random(11)
+        for width, height in ((1, 1), (17, 11), (64, 200)):
+            image = Image.frombytes("RGB", (width, height), source.randbytes(width * height * 3))
+            self.check(image, padding=(-width * 4) % 64, binary=binary)
 
     def test_smooth_flat_and_repeating_content(self):
         gradient = Image.linear_gradient("L").resize((117, 253))
