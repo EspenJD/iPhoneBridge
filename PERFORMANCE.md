@@ -4,8 +4,8 @@ Current implementation and qualification: [2026-09-13 native trials](docs/native
 
 # Performance pass — 2026-12-26
 
-Measured on the qualified iPhone over USB, with a game on screen that draws 30 fps.
-No input was sent, so input-to-pixel latency was not measured again.
+Measured on the qualified iPhone over USB. Input response and 60 fps content use the
+project's latency page in Safari; the rest had a game on screen that draws 30 fps.
 
 | What | Before | After | Factor |
 | --- | ---: | ---: | ---: |
@@ -20,6 +20,14 @@ No input was sent, so input-to-pixel latency was not measured again.
 | Bundled helper, `status` process | 138 ms | 43 ms | 3.2x |
 | Bundled MCP server, start to first reply | 630 ms | 224 ms | 2.8x |
 | Phone pipeline, capture to queued, median | 25 ms | 20 ms | 1.25x |
+| Key press to displayed frame, median | 94.5 ms | 76.8 ms | 1.23x |
+| Key press to displayed frame, p95 | 111 ms | 91.5 ms | 1.21x |
+| Full-screen 60 fps content, displayed | 59.1 fps | 59.6 fps | 1.01x |
+
+The key press rows are 120 presses per daemon, alternated old, new, new, old through one
+unchanged Mac viewer; both rounds of each agree within 2 ms. They end at display
+submission, not at the light leaving the monitor. In 15 seconds of the 60 fps content the
+old daemon skipped 14 source frames and the new one 6.
 
 The bundled rows compare the same code with and without bytecode, in a copy of the
 bundled runtime. Daemon CPU while streaming is 7.2 % of one core, against 3.7 % without
@@ -27,13 +35,18 @@ the 4 ms change polling; idle stays at 0 %.
 
 Five minutes of continuous streaming held 29.8–30.0 fps in every 30-second window, with
 the pipeline median at 19.9–20.7 ms and thermal state 0 throughout. That run used 30 fps
-content; sustained 60 fps content was not run again.
+content.
+
+Five minutes of the full-screen 60 fps content, with its heavy background, held 59.6–59.7
+fps in every window, with the pipeline median at 23.1–23.3 ms and thermal state 0 for the
+first three and a half minutes, then 1. The daemon pushed video to a local client for this
+run; the app's own display was measured separately, above.
 
 What limits the rest:
 
 - The stream already runs at about 59 fps against its 60 fps cap.
-- About 45–56 ms of the 94 ms input latency measured in September is iOS and the page
-  reacting. Encoding takes 12–16 ms in fixed hardware.
+- About 45–56 ms of the input response is iOS and the page reacting. Encoding takes
+  12–16 ms in fixed hardware.
 - USB 2 carries about 45 MB/s through SSH, whatever cipher is used.
 - An SSH session takes about 265 ms, of which 143 ms is the phone starting `sshd`.
   `connect` and `stop` each need one.

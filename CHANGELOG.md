@@ -8,8 +8,8 @@
 - Encode agent screenshots as PNG on the phone, on all cores, and skip the transfer when
   the screen has not changed: 38 ms instead of 388 ms, or 3 ms for an unchanged screen.
 - Notice a screen change within about 4 ms while something is happening, and keep the
-  encoder at full speed between sparse frames, so a lone change reaches the USB link
-  sooner.
+  encoder at full speed between sparse frames. A key press shows on the Mac after 77 ms
+  instead of 95 ms.
 - Ship verified bytecode in the app bundle. Its command-line helper starts in 43 ms
   instead of 138 ms and its MCP server in 0.22 s instead of 0.63 s.
 - Fix a connection dropped with "invalid or excessive requests" when two clients sent
