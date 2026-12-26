@@ -70,9 +70,15 @@ class NativeDeviceTests(unittest.TestCase):
                         str(ROOT / 'device/src/MirrorConnection.mm'),
                         str(ROOT / 'tests/native_connection_harness.mm'), '-o', str(binary)],
                        check=True, timeout=30)
-        for mode in ('interleaved', 'fragmented', 'bounded', 'paced', 'stopped'):
+        # Each mode is its own process and mostly waits on real timeouts, so let them wait together.
+        modes = {mode: subprocess.Popen([str(binary), mode])
+                 for mode in ('interleaved', 'fragmented', 'bounded', 'paced', 'stopped')}
+        for process in modes.values():
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+        for mode, process in modes.items():
             with self.subTest(mode=mode):
-                subprocess.run([str(binary), mode], check=True, timeout=10)
+                self.assertEqual(process.wait(timeout=10), 0)
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Color metadata validation requires Apple frameworks')
     def test_capture_color_and_missing_or_conflicting_format_tags(self):

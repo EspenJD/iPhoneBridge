@@ -1,6 +1,7 @@
 """USB discovery and key-only SSH using a device-specific host-key identity."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 
@@ -24,14 +25,20 @@ def identifiers(paths=PATHS):
     return ids
 
 
+def together(*calls):
+    """Run independent local tools at once; results keep their order and the first error is raised."""
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return [future.result() for future in [pool.submit(call) for call in calls]]
+
+
 def devices(paths=PATHS):
     config = settings.load(paths)
     entries = []
     ids = identifiers(paths)
     for udid in ids:
         try:
-            name = run([paths.tool("ideviceinfo"), "-u", udid, "-k", "DeviceName"], timeout=5)
-            ios = run([paths.tool("ideviceinfo"), "-u", udid, "-k", "ProductVersion"], timeout=5)
+            name, ios = together(*(lambda key=key: run([paths.tool("ideviceinfo"), "-u", udid, "-k", key], timeout=5)
+                                   for key in ("DeviceName", "ProductVersion")))
             entries.append({"udid": udid, "name": name, "ios": ios, "compatible": ios == settings.SUPPORTED_IOS})
         except (OSError, subprocess.SubprocessError):
             entries.append({"udid": udid, "name": "iPhone", "ios": None, "compatible": False,
@@ -78,12 +85,13 @@ def remote(command, connection, **kwargs):
 
 
 def verify_phone(connection, paths=PATHS):
+    """Pairing and iOS version, read over USB without opening an SSH session."""
     udid = connection["udid"]
     if udid not in identifiers(paths):
         raise RuntimeError("The selected iPhone is no longer connected over USB")
-    run([paths.tool("idevicepair"), "-u", udid, "validate"])
-    version = run([paths.tool("ideviceinfo"), "-u", udid, "-k", "ProductVersion"])
+    _, version = together(
+        lambda: run([paths.tool("idevicepair"), "-u", udid, "validate"]),
+        lambda: run([paths.tool("ideviceinfo"), "-u", udid, "-k", "ProductVersion"]))
     if version != settings.SUPPORTED_IOS:
         raise RuntimeError(f"iOS {version} is not supported by this build; this release is verified for iOS {settings.SUPPORTED_IOS}")
-    remote("id -u; test -d /var/jb", connection)
     return version

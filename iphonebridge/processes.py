@@ -35,24 +35,6 @@ def process_cwd(pid):
     return next((line[1:] for line in result.stdout.splitlines() if line.startswith("n")), "")
 
 
-def listeners(port):
-    """Map each pid listening on a loopback TCP port to its bound addresses."""
-    result = subprocess.run(["/usr/sbin/lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpn"],
-                            capture_output=True, text=True, timeout=5)
-    if result.returncode == 1 and not result.stdout.strip():
-        return {}
-    if result.returncode != 0:
-        raise RuntimeError(f"Cannot inspect ownership of local port {port}")
-    found = {}
-    pid = None
-    for line in result.stdout.splitlines():
-        if line.startswith("p"):
-            pid = int(line[1:])
-        elif line.startswith("n") and pid:
-            found.setdefault(pid, set()).add(line[1:])
-    return found
-
-
 def describe_instance(path):
     if not path:
         return "an unknown bridge instance"

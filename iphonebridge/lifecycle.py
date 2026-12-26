@@ -20,7 +20,8 @@ import uuid
 
 from . import deployment, settings, transport
 from .mirror_protocol import Client
-from .processes import describe_instance, listeners, port_held_message, process_identity
+from .listeners import listeners
+from .processes import describe_instance, port_held_message, process_identity
 from .runtime import PATHS
 
 ROOT = PATHS.root
@@ -149,7 +150,8 @@ def _adopt_legacy_record():
             fcntl.flock(held, fcntl.LOCK_UN)
 
 
-def spawn(args, name, info, field):
+def spawn(args, name, info, field, settle=0.2):
+    """Start and record a process. settle=0 is for callers that wait for its readiness themselves."""
     logs = WORK / "logs"
     logs.mkdir(exist_ok=True, mode=0o700)
     fd = os.open(logs / f"{name}.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
@@ -159,12 +161,12 @@ def spawn(args, name, info, field):
     entry = {"pid": process.pid, "identity": process_identity(process.pid)}
     info[field] = entry
     save_state(info)
-    time.sleep(0.2)
+    time.sleep(settle)
     if process.poll() is not None:
         raise RuntimeError(f"{name} exited; inspect {logs / (name + '.log')}")
     if not entry["identity"]:
         raise RuntimeError(f"Cannot verify ownership of {name}; state retained")
-    return entry
+    return process
 
 
 def available(port):
@@ -207,14 +209,15 @@ def ensure_usb(info):
     connection = info["connection"]
     settings.select_device(transport.identifiers(PATHS), connection["udid"])
     available(port)
-    spawn([PATHS.tool("iproxy"), "-l", "-s", "127.0.0.1", "-u", connection["udid"], f"{port}:22"],
-          "usb", info, "usb")
-    for _ in range(30):
+    process = spawn([PATHS.tool("iproxy"), "-l", "-s", "127.0.0.1", "-u", connection["udid"], f"{port}:22"],
+                    "usb", info, "usb", settle=0)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
         if usb_owned(info):
             return
-        if not owned_process(info["usb"]):
+        if process.poll() is not None:
             break
-        time.sleep(0.1)
+        time.sleep(0.005)
     raise RuntimeError("Bridge USB forward did not bind its owned loopback port")
 
 
@@ -275,10 +278,11 @@ def _stop_services():
             os.kill(entry["pid"], 15)
         except ProcessLookupError:
             continue
-        for _ in range(30):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
             if not owned_process(entry):
                 break
-            time.sleep(0.1)
+            time.sleep(0.01)
         else:
             local_errors.append(name)
     if local_errors:
@@ -331,12 +335,38 @@ def deploy():
         deployment.artifacts(PATHS)
         try:
             info = _new_session()
-            result = deployment.deploy(info["connection"], PATHS)
+            result = deployment.record(deployment.deploy(info["connection"], PATHS), PATHS)
         except BaseException:
             _cleanup_failed_start()
             raise
         stop_unlocked()
         return result
+
+
+def _start_device(info):
+    """Become the phone's session with the build it already holds; False if it needs that build first."""
+    info["remote_started"] = True
+    save_state(info)  # Record remote intent before SSH can launch the daemon.
+    process = spawn([*ssh_args(info), "-o", "ExitOnForwardFailure=yes", "-L",
+                     f"127.0.0.1:{MIRROR_PORT}:127.0.0.1:{DEVICE_PORT}", PEER, deployment.start_command(info)],
+                    "device", info, "ssh", settle=0)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        try:
+            handshake()
+            return True
+        except (OSError, RuntimeError):
+            code = process.poll()
+            if code in deployment.NOT_STARTED:
+                info["remote_started"] = False
+                save_state(info)
+                if code == deployment.NEEDS_DEPLOY:
+                    return False
+                raise RuntimeError(deployment.NOT_STARTED[code])
+            if code is not None:
+                raise RuntimeError("Device daemon exited; inspect the app's device log")
+            time.sleep(0.02)
+    raise RuntimeError("Native device mirror did not become ready")
 
 
 def connect():
@@ -356,23 +386,12 @@ def connect():
         available(MIRROR_PORT)
         try:
             info = _new_session()
-            info.update(deployment.deploy(info["connection"], PATHS))
-            info["remote_started"] = True
-            save_state(info)  # Record remote intent before SSH can launch the daemon.
-            command = shlex.join([f"{REMOTE}/device-session.sh", "run", info["token"], info["binary"]])
-            spawn([*ssh_args(info), "-o", "ExitOnForwardFailure=yes", "-L",
-                   f"127.0.0.1:{MIRROR_PORT}:127.0.0.1:{DEVICE_PORT}", PEER, "exec " + command],
-                  "device", info, "ssh")
-            for _ in range(30):
-                try:
-                    handshake()
-                    break
-                except (OSError, RuntimeError):
-                    if not owned_process(info["ssh"]):
-                        raise RuntimeError("Device daemon exited; inspect the app's device log")
-                    time.sleep(0.2)
-            else:
-                raise RuntimeError("Native device mirror did not become ready")
+            info.update(deployment.expected(info["connection"], PATHS))
+            if not _start_device(info):
+                deployment.deploy(info["connection"], PATHS)
+                if not _start_device(info):
+                    raise RuntimeError(deployment.NOT_STARTED[deployment.NEEDS_DEPLOY])
+            deployment.record(info, PATHS)
         except BaseException:
             _cleanup_failed_start()
             raise
@@ -429,6 +448,8 @@ def health():
     if connection and result["services"]["usb"]:
         try:
             version = transport.verify_phone(connection, PATHS)
+            if not result["connected"]:  # A live mirror has already answered over this SSH route.
+                remote("test -d /var/jb", connection)
             result["checks"]["phone"] = {"ok": True, "ios": version}
         except (OSError, subprocess.SubprocessError, RuntimeError) as error:
             result["checks"]["phone"] = {"ok": False, "detail": str(error)}
