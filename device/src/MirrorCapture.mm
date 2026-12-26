@@ -25,7 +25,9 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     BOOL _haveFrame;
     int _fps;
     ipbm::CaptureSchedule _schedule;
-    dispatch_source_t _wakeTimer;
+    dispatch_source_t _wakeTimer,_watchTimer;
+    uint64_t _watchUntil;
+    BOOL _watching;
     ipbm::CaptureCounters _timing;
 }
 - (instancetype)initWithFrameRate:(int)fps tick:(void (^)(void))tick {
@@ -69,6 +71,11 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     });
     dispatch_source_set_timer(_wakeTimer,DISPATCH_TIME_FOREVER,DISPATCH_TIME_FOREVER,0);
     dispatch_activate(_wakeTimer);
+    _watchTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,
+                                       dispatch_get_main_queue());
+    dispatch_source_set_event_handler(_watchTimer, ^{ [weakSelf watchTick]; });
+    dispatch_source_set_timer(_watchTimer,DISPATCH_TIME_FOREVER,DISPATCH_TIME_FOREVER,0);
+    dispatch_activate(_watchTimer);
     _displayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     _displayLink.preferredFrameRateRange=CAFrameRateRangeMake(_fps,_fps,_fps);
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -78,6 +85,28 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     [_displayLink invalidate]; _displayLink=nil;_lastTick=0;
     if(_wakeTimer) dispatch_source_cancel(_wakeTimer);
     _wakeTimer=nil;
+    if(_watchTimer) dispatch_source_cancel(_watchTimer);
+    _watchTimer=nil;_watching=NO;_watchUntil=0;
+}
+// Display ticks alone notice a change up to a whole frame late. While something is
+// happening, read the cheap dirty counter every 4 ms; a static screen costs nothing extra.
+- (void)expectChange {
+    if(!_watchTimer) return;
+    _watchUntil=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)+250000000;
+    if(_watching) return;
+    _watching=YES;
+    dispatch_source_set_timer(_watchTimer,DISPATCH_TIME_NOW,4000000,0);
+}
+- (void)watchTick {
+    if(!_watching) return;
+    if(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)>=_watchUntil) {
+        _watching=NO;
+        dispatch_source_set_timer(_watchTimer,DISPATCH_TIME_FOREVER,DISPATCH_TIME_FOREVER,0);
+        return;
+    }
+    if(!_haveFrame || self.dirtyCount==_lastDirty) return;
+    _schedule.request();
+    [self attemptTick];
 }
 - (void)tick:(CADisplayLink*)sender {
     if(sender!=_displayLink) return;
@@ -108,7 +137,7 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     const uint64_t began=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     CFIndex dirty=CARenderServerGetDirtyFrameCount(nullptr);
     const uint64_t checked=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    if (!force && _haveFrame && dirty==_lastDirty) { ++_timing.dirtySkips;return {}; }
+    if (!force && _haveFrame && dirty==_lastDirty) { ++_timing.dirtySkips;_schedule.skipped();return {}; }
     std::shared_ptr<MirrorSurface> slot;
     for (auto& candidate:_surfaces) if(candidate->claim()) { slot=candidate; break; }
     if (!slot) { ++_timing.noSurface;return {}; } // Never write a retained surface.
@@ -120,6 +149,7 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     frame->timing.renderEnd=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     frame->pts=frame->timing.renderEnd;
     frame->timing.pts=frame->pts;frame->timing.transferEnd=frame->pts;
+    if(!_haveFrame || dirty!=_lastDirty) [self expectChange];
     _lastDirty=dirty; _haveFrame=YES; return frame;
 }
 - (ipbm::CaptureCounters)timingCounters { return _timing; }

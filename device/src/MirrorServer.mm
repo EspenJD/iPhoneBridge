@@ -215,7 +215,7 @@ struct PendingStill { uint32_t request; uint64_t started; BOOL png; uint64_t kno
         uint32_t button=read32(p.data()+4);
         if(button==1 || button==2) { [self button:button peer:peer request:id];return; }
     }
-    if(success) [self ack:peer request:id];
+    if(success) { [self ack:peer request:id];[_capture expectChange]; }
     else [self error:peer request:id code:1 text:"Invalid or unavailable input event"];
 }
 - (void)button:(uint32_t)button peer:(MirrorConnection*)peer request:(uint32_t)request {

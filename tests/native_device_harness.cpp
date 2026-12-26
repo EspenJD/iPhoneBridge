@@ -140,6 +140,17 @@ static void captureScheduleTests() {
         for(size_t i=1;i<starts.size();++i) assert(starts[i]-starts[i-1]>=period);
         assert(!schedule.plan(duration*2).generation); // no work without a request
     }
+    // An unchanged display returns its slot: the next change is not held back an interval,
+    // yet real captures stay a full interval apart.
+    CaptureSchedule idle;const uint64_t watching=idle.start(60);
+    idle.request();assert(idle.beginCapture(watching,0));
+    idle.request();assert(idle.beginCapture(watching,period));idle.skipped();
+    idle.request();assert(!idle.plan(period+period/2).delay);
+    assert(idle.beginCapture(watching,period+period/2));
+    idle.request();assert(idle.plan(period*2).delay==period/2);
+    CaptureSchedule unchangedFirst;const uint64_t first=unchangedFirst.start(60);
+    unchangedFirst.request();assert(unchangedFirst.beginCapture(first,5));unchangedFirst.skipped();
+    unchangedFirst.request();assert(!unchangedFirst.plan(6).delay);
     CaptureSchedule schedule;const uint64_t old=schedule.start(60);
     schedule.request();assert(schedule.beginCapture(old,0));
     schedule.request();assert(schedule.plan(1000).delay==period-1000);

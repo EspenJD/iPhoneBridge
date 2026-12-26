@@ -28,6 +28,8 @@ using MirrorFramePtr=std::shared_ptr<MirrorFrame>;
 - (void)start;
 - (void)stop;
 - (CFIndex)dirtyCount;
+// Input was dispatched: watch closely for the display's response.
+- (void)expectChange;
 - (MirrorFramePtr)captureForced:(BOOL)force;
 - (ipbm::CaptureCounters)timingCounters;
 @end

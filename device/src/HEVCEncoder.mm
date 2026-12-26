@@ -78,7 +78,9 @@ static std::shared_ptr<MirrorEncoded> encoded(MirrorFramePtr frame,ipbm::Geometr
     OSStatus result=VTCompressionSessionCreate(kCFAllocatorDefault,_width,_height,kCMVideoCodecType_HEVC,
         nullptr,nullptr,nullptr,nullptr,nullptr,&_session);
     if(result!=noErr || !_session) { NSLog(@"HEVC session create failed: %d",result); return NO; }
-    NSDictionary *properties=@{(__bridge NSString*)kVTCompressionPropertyKey_RealTime:@YES,
+    // RealTime lets the encoder clock down to the arrival rate: a lone frame after an idle
+    // period then takes 23 ms instead of 16 ms. Off, the output is bit-identical.
+    NSDictionary *properties=@{(__bridge NSString*)kVTCompressionPropertyKey_RealTime:@NO,
         (__bridge NSString*)kVTCompressionPropertyKey_AllowFrameReordering:@NO,
         (__bridge NSString*)kVTCompressionPropertyKey_MaxKeyFrameInterval:@120,
         (__bridge NSString*)kVTCompressionPropertyKey_ExpectedFrameRate:@(_fps),

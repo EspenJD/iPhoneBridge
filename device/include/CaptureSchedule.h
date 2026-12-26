@@ -42,13 +42,23 @@ public:
         if (!active_ || generation != generation_ || !requested_ ||
             (captured_ && now < lastStart_ + interval_)) return false;
         requested_ = wakeQueued_ = false;
+        previousStart_ = lastStart_;
+        previouslyCaptured_ = captured_;
         captured_ = true;
         lastStart_ = now;
         return true;
     }
+    // The display had not changed: give the slot back, so the next change is captured
+    // on the following display tick instead of a full capture interval later.
+    void skipped() {
+        if (!active_) return;
+        lastStart_ = previousStart_;
+        captured_ = previouslyCaptured_;
+    }
 
 private:
-    uint64_t generation_ = 0, interval_ = 16666667, lastStart_ = 0;
+    uint64_t generation_ = 0, interval_ = 16666667, lastStart_ = 0, previousStart_ = 0;
     bool active_ = false, requested_ = false, wakeQueued_ = false, captured_ = false;
+    bool previouslyCaptured_ = false;
 };
 }
