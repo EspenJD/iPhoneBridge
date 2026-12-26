@@ -213,7 +213,7 @@ final class MirrorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTool
     @objc private func showAbout() {
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "iPhoneBridge",
             .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
-            .credits: NSAttributedString(string: "Live iPhone mirroring over USB.\nOriginal bridge code: MIT.\nPhone components derived from TrollVNC retain their GPL license.\ngithub.com/net-snix/iPhoneBridge")])
+            .credits: NSAttributedString(string: "Live iPhone mirroring over USB.\nOriginal bridge code: MIT.\nPhone components derived from TrollVNC retain their GPL license.\ngithub.com/EspenJD/iPhoneBridge")])
     }
 
     @objc private func showSettings() {

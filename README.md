@@ -5,14 +5,14 @@
 <p align="center"><strong>Your iPhone. On your Mac. Over USB.</strong></p>
 <p align="center">A native Mac window for live iPhone mirroring, keyboard input, and agent control.</p>
 <p align="center">
-  <a href="https://github.com/net-snix/iPhoneBridge/actions/workflows/ci.yml"><img src="https://github.com/net-snix/iPhoneBridge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/net-snix/iPhoneBridge/releases/latest"><img src="https://img.shields.io/github/v/release/net-snix/iPhoneBridge?color=007aff&amp;cacheSeconds=300" alt="Latest release"></a>
+  <a href="https://github.com/EspenJD/iPhoneBridge/actions/workflows/ci.yml"><img src="https://github.com/EspenJD/iPhoneBridge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/EspenJD/iPhoneBridge/releases/latest"><img src="https://img.shields.io/github/v/release/EspenJD/iPhoneBridge?color=007aff&amp;cacheSeconds=300" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-26%2B-24292f?logo=apple&logoColor=white" alt="macOS 26 or newer">
   <img src="https://img.shields.io/badge/chip-Apple%20silicon-24292f" alt="Apple silicon">
   <a href="THIRD_PARTY.md"><img src="https://img.shields.io/badge/license-MIT%20%2B%20third--party-36a269" alt="MIT original code with separately licensed components"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/net-snix/iPhoneBridge/releases/latest"><strong>Download the app</strong></a> ·
+  <a href="https://github.com/EspenJD/iPhoneBridge/releases/latest"><strong>Download the app</strong></a> ·
   <a href="#get-connected">Get connected</a> ·
   <a href="docs/BUILDING.md">Build from source</a> ·
   <a href="THIRD_PARTY.md">Credits & licenses</a>
@@ -31,11 +31,11 @@
 | 📦 **Self-contained app** | Python, USB utilities, and phone daemon are bundled. No Homebrew or checkout needed to run. |
 | 🤖 **Agent access** | Six MCP tools for screenshots, taps, drags, text, keys, and health. |
 
-Version 0.3.0 replaces the video path with VideoToolbox HEVC encoding on the phone and native hardware decoding on the Mac. Decoded YUV buffers go directly to the native display layer. It targets sustained 60 fps at full resolution. The [0.3.0 prerelease](https://github.com/net-snix/iPhoneBridge/releases/tag/v0.3.0) includes this native architecture; the latest stable release remains 0.2.0. Qualification and the distinction between decoded frames, display submissions, and physical screen output are recorded in [performance evidence and limits](PERFORMANCE.md).
+Version 0.3.0 replaces the video path with VideoToolbox HEVC encoding on the phone and native hardware decoding on the Mac. Decoded YUV buffers go directly to the native display layer. It targets sustained 60 fps at full resolution. The [0.3.0 prerelease](https://github.com/EspenJD/iPhoneBridge/releases/tag/v0.3.0) includes this native architecture; the latest stable release remains 0.2.0. Qualification and the distinction between decoded frames, display submissions, and physical screen output are recorded in [performance evidence and limits](PERFORMANCE.md).
 
 ## Get connected
 
-1. Download the app ZIP from [Releases](https://github.com/net-snix/iPhoneBridge/releases/latest), unzip it, and move **iPhoneBridge.app** into **Applications**.
+1. Download the app ZIP from [Releases](https://github.com/EspenJD/iPhoneBridge/releases/latest), unzip it, and move **iPhoneBridge.app** into **Applications**.
 2. Connect the iPhone by USB, unlock it, and trust the Mac. The jailbreak and SSH server must already be working, with key authentication as `mobile`.
 3. Open iPhoneBridge. It selects the only connected iPhone automatically and starts the mirror.
 4. For multiple devices or a custom SSH key, use **iPhoneBridge → Settings…**. Select the phone and an existing key, then choose **Save & Connect**. Only the key's path is saved.
