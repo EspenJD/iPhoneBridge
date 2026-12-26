@@ -50,7 +50,7 @@ stripped release; uv's installation-path change to libpython's library ID is
 recorded separately from the unchanged executable code.
 
 The USB runtime contains libusbmuxd 2.1.1 (including iproxy), libimobiledevice
-1.4.0, libimobiledevice-glue 1.3.3, libplist 2.8.1, libtatsu 1.1.0 and OpenSSL 3.5.9. Original
+1.4.0, libimobiledevice-glue 1.3.3, libplist 2.8.1 and OpenSSL 4.1.0. Original
 notices are in `licenses/macOS-USB/`. iproxy grants GPL-2.0-or-later; the USB
 libraries and selected libimobiledevice tools grant LGPL-2.1-or-later. The release
 uses their later-version permission to distribute iproxy under GPLv3 and the
