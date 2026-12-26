@@ -11,6 +11,8 @@ ENDPOINT = ("127.0.0.1", 15901)
 MAX_BODY = 16 * 1024 * 1024
 MAX_VIDEO_NALS = 1024
 HEADER = struct.Struct("!IBBHI")
+PNG_STILLS = 8  # HELLO capability: compressed stills with unchanged replies
+STILL_UNCHANGED, STILL_PNG = 0, 1
 
 
 class Kind(IntEnum):
@@ -23,6 +25,7 @@ class Kind(IntEnum):
     ERROR = 7
     PONG = 8
     STATS = 9
+    STILL_IMAGE = 10
     SUBSCRIBE = 16
     REQ_KEYFRAME = 17
     REQ_STILL = 18
@@ -181,7 +184,9 @@ class Client:
         self.sock = socket.create_connection(endpoint, timeout=timeout)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         try:
-            self.geometry = hello(receive(self.sock, time.monotonic() + timeout))
+            greeting = receive(self.sock, time.monotonic() + timeout)
+            self.geometry = hello(greeting)
+            self.capabilities, = struct.unpack_from("!H", greeting.payload, 6)
         except BaseException:
             self.sock.close()
             raise
@@ -227,6 +232,24 @@ class Client:
             raise ProtocolError("Lossless still has incorrect pixel length")
         self.geometry = geometry
         return geometry, pts_ns, payload[24:]
+
+    def still_png(self, known_pts=0):
+        """A display-oriented PNG, or None when the still captured at known_pts is current."""
+        payload = self.request(Kind.REQ_STILL, struct.pack("!IQ", STILL_PNG, known_pts), Kind.STILL_IMAGE)
+        if len(payload) < 28:
+            raise ProtocolError("Incomplete PNG still")
+        generation, width, height, turns, pts_ns, encoding = struct.unpack_from("!4IQI", payload)
+        geometry = Geometry(width, height, turns, generation)
+        image = payload[28:]
+        if encoding == STILL_UNCHANGED:
+            if image or not known_pts or pts_ns != known_pts:
+                raise ProtocolError("Unexpected unchanged still")
+            image = None
+        elif (encoding != STILL_PNG or image[:16] != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
+                or struct.unpack_from("!2I", image, 16) != geometry.size or image[-8:-4] != b"IEND"):
+            raise ProtocolError("Invalid PNG still")
+        self.geometry = geometry
+        return geometry, pts_ns, image
 
     def acquire(self):
         self.request(Kind.ACQUIRE_INPUT)

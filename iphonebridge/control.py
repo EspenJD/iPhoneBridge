@@ -4,17 +4,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
-import io
 import math
 import os
 import time
 from uuid import uuid4
 
-from PIL import Image
-from PIL.PngImagePlugin import PngInfo
-
 from . import keyboard
-from .mirror_protocol import Client, ProtocolError, RemoteError
+from .mirror_protocol import PNG_STILLS, Client, ProtocolError, RemoteError
 from .runtime import PATHS
 
 WORK = PATHS.data
@@ -43,6 +39,11 @@ class BridgeTimeoutError(BridgeError, TimeoutError):
 
 CONNECTION_ERRORS = (ProtocolError,)
 EXPECTED_ACTION_ERRORS = (BridgeError, OSError)
+
+
+# The latest still of this process as (pts_ns, png). The phone answers "unchanged" while
+# its display still shows exactly that frame, so a static screen is never sent twice.
+_latest = (0, b"")
 
 
 @contextmanager
@@ -79,13 +80,29 @@ class _Session:
         return getattr(self.client, method)(*args)
 
     def frame(self):
+        global _latest
+        if self.client.capabilities & PNG_STILLS:
+            geometry, pts_ns, png = self.call("still_png", _latest[0])
+            if png is None:
+                png = _latest[1]
+            _latest = (pts_ns, png)
+            return png, geometry, pts_ns
+        return self._packed_frame()
+
+    def _packed_frame(self):
+        """Encode the raw still of a phone daemon that predates PNG stills."""
+        from io import BytesIO
+
+        from PIL import Image
+        from PIL.PngImagePlugin import PngInfo
+
         geometry, pts_ns, pixels = self.call("still")
         image = Image.frombytes("RGB", (geometry.width, geometry.height), pixels, "raw", "BGRX")
         rotations = {1: Image.Transpose.ROTATE_270, 2: Image.Transpose.ROTATE_180,
                      3: Image.Transpose.ROTATE_90}
         if geometry.turns:
             image = image.transpose(rotations[geometry.turns])
-        output = io.BytesIO()
+        output = BytesIO()
         # The retained capture API renders sRGB, including on Display P3 phones.
         # Declare the actual colour space without converting or quantizing pixels.
         metadata = PngInfo()

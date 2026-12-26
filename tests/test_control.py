@@ -11,10 +11,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
 
 from iphonebridge import control, keyboard, mcp_server
-from iphonebridge.mirror_protocol import Geometry, ProtocolError, RemoteError
+from iphonebridge.mirror_protocol import PNG_STILLS, Geometry, ProtocolError, RemoteError
 
 
 class FakeClient:
+    capabilities = 7  # A daemon without PNG stills
+
     def __init__(self):
         self.timeout = 5
         self.geometry = Geometry(12, 24, 0, 1)
@@ -231,6 +233,17 @@ class ControlTests(unittest.TestCase):
                     self.assertEqual([image.getpixel((x, y)) for y in range(image.height)
                                       for x in range(image.width)], expected[turn])
                 self.assertEqual(actual_geometry, geometry)
+
+    def test_png_still_is_kept_verbatim_and_reused_only_when_unchanged(self):
+        self.client.capabilities = 7 | PNG_STILLS
+        geometry = Geometry(2, 3, 1, 5)
+        replies = [(geometry, 100, b"first"), (geometry, 100, None), (geometry, 200, b"second")]
+        with patch.object(control, "_latest", (0, b"")), \
+             patch.object(self.client, "still_png", create=True, side_effect=replies) as still:
+            frames = [control._Session(self.client).frame() for _ in replies]
+        self.assertEqual([call.args for call in still.call_args_list], [(0,), (100,), (100,)])
+        self.assertEqual(frames, [(b"first", geometry, 100), (b"first", geometry, 100), (b"second", geometry, 200)])
+        self.assertEqual(self.client.capture_count, 0)
 
     def test_session_deadline_prevents_more_input(self):
         session = control._Session(self.client)

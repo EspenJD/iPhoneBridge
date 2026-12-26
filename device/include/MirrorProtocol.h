@@ -14,13 +14,17 @@ constexpr size_t MaxConnections = 4, MaxPendingCommands = 32;
 constexpr size_t MaxQueuedBytes = 20 * 1024 * 1024;
 constexpr size_t VideoHighWater = 512 * 1024;
 enum Type : uint8_t { Hello=1, Format=2, Video=3, Still=4, GeometryMessage=5,
-    Ack=6, Error=7, Pong=8, Stats=9, Subscribe=16, RequestKeyframe=17,
+    Ack=6, Error=7, Pong=8, Stats=9, StillImage=10, Subscribe=16, RequestKeyframe=17,
     RequestStill=18, GetGeometry=19, AcquireInput=20, ReleaseInput=21,
     Pointer=22, Key=23, Button=24, Ping=25, GetStats=26 };
+// HELLO capability bits: video, raw stills and input are 1|2|4.
+constexpr uint16_t Capabilities = 7 | 8; // 8: PNG stills with unchanged replies.
+enum StillEncoding : uint32_t { StillUnchanged=0, StillPng=1 };
 using Bytes = std::vector<uint8_t>;
 inline uint32_t read32(const uint8_t *p) {
     return (uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|p[3];
 }
+inline uint64_t read64(const uint8_t *p) { return (uint64_t(read32(p))<<32)|read32(p+4); }
 inline void put32(Bytes& b, uint32_t x) {
     b.insert(b.end(), {uint8_t(x>>24), uint8_t(x>>16), uint8_t(x>>8), uint8_t(x)});
 }

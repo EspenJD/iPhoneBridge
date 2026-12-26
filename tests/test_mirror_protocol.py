@@ -119,6 +119,27 @@ class SocketPairTest(unittest.TestCase):
         with self.assertRaises(p.ProtocolError):
             client.still()
 
+    def test_png_still_validates_encoding_size_and_unchanged_replies(self):
+        client = self.client()
+        def reply(encoding, image, pts=123456, size=(3, 2)):
+            self.server.sendall(p.encode(p.Kind.STILL_IMAGE, client.request_id + 1,
+                                         struct.pack("!4IQI", 2, 2, 3, 1, pts, encoding) + image))
+            return size
+        png = (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack("!2I", 3, 2) + b"pixels" + b"IEND" + b"crc!")
+        reply(p.STILL_PNG, png)
+        geometry, pts, image = client.still_png()
+        self.assertEqual((geometry.size, geometry.generation, pts, image), ((3, 2), 2, 123456, png))
+        reply(p.STILL_UNCHANGED, b"")
+        self.assertIsNone(client.still_png(123456)[2])
+        turned = png.replace(struct.pack("!2I", 3, 2), struct.pack("!2I", 2, 3))
+        for encoding, image, known in ((p.STILL_UNCHANGED, b"", 0), (p.STILL_UNCHANGED, b"", 99),
+                                       (p.STILL_UNCHANGED, png, 123456), (p.STILL_PNG, turned, 0),
+                                       (p.STILL_PNG, png[:-1], 0), (2, png, 0)):
+            with self.subTest(encoding=encoding, known=known, size=len(image)):
+                reply(encoding, image)
+                with self.assertRaises(p.ProtocolError):
+                    client.still_png(known)
+
     def test_read_only_health_greeting_sends_nothing(self):
         client = self.client()
         self.server.settimeout(0.01)

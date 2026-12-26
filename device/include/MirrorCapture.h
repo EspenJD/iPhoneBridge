@@ -12,6 +12,7 @@ struct MirrorSurface : ipbm::SlotLease {
 struct MirrorFrame {
     std::shared_ptr<MirrorSurface> surface;
     uint64_t pts=0;
+    CFIndex dirty=0;
     ipbm::FrameTiming timing;
     ~MirrorFrame() { surface->release(); }
     CVPixelBufferRef pixels() const { return surface->pixels; }
@@ -22,8 +23,11 @@ using MirrorFramePtr=std::shared_ptr<MirrorFrame>;
 @property(nonatomic,readonly) uint32_t width;
 @property(nonatomic,readonly) uint32_t height;
 - (instancetype)initWithFrameRate:(int)fps tick:(void (^)(void))tick;
+// The display refreshed within the last few intervals, so its content is current.
+@property(nonatomic,readonly) BOOL live;
 - (void)start;
 - (void)stop;
+- (CFIndex)dirtyCount;
 - (MirrorFramePtr)captureForced:(BOOL)force;
 - (ipbm::CaptureCounters)timingCounters;
 @end

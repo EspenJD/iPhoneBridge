@@ -6,6 +6,7 @@
 #import "MirrorInput.h"
 #import "FBSOrientationObserver.h"
 #include "MirrorTimingJSON.h"
+#include "StillPNG.h"
 #include <map>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -14,7 +15,7 @@
 #include <time.h>
 using namespace ipbm;
 static uint64_t nowNs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
-struct PendingStill { uint32_t request; uint64_t started; };
+struct PendingStill { uint32_t request; uint64_t started; BOOL png; uint64_t known; };
 
 @implementation MirrorServer {
     uint16_t _port;
@@ -22,6 +23,10 @@ struct PendingStill { uint32_t request; uint64_t started; };
     dispatch_source_t _acceptSource,_timer;
     NSMutableDictionary<NSNumber*,MirrorConnection*> *_peers;
     std::map<uint64_t,PendingStill> _stills;
+    // The last captured still: a client that already holds it needs no pixels again.
+    uint64_t _stillPts,_stillsUntil;
+    CFIndex _stillDirty;
+    uint32_t _stillGeneration;
     std::map<uint64_t,WriteProgress> _progress;
     uint64_t _nextPeer,_videoPeer,_buttonPeer,_buttonSerial;
     uint32_t _buttonRequest;
@@ -88,7 +93,7 @@ struct PendingStill { uint32_t request; uint64_t started; };
             command:^(MirrorConnection *p,Command command) { [weak handle:command peer:p]; }
             closed:^(MirrorConnection *p) { [weak disconnected:p]; }];
         _peers[@(peer.identity)]=peer;[peer start];
-        Bytes hello={'I','P','B','M',0,1,0,7};auto geometry=_geometry.bytes();
+        Bytes hello={'I','P','B','M',0,1,uint8_t(Capabilities>>8),uint8_t(Capabilities)};auto geometry=_geometry.bytes();
         hello.insert(hello.end(),geometry.begin(),geometry.end());
         [peer send:Hello request:0 payload:hello];
     }
@@ -128,7 +133,10 @@ struct PendingStill { uint32_t request; uint64_t started; };
     _stills.erase(peer.identity);_progress.erase(peer.identity);[_peers removeObjectForKey:@(peer.identity)];
     [self reconcileCapture];
 }
-- (void)reconcileCapture { if(_videoPeer || !_stills.empty()) [_capture start];else [_capture stop]; }
+// Keep watching the display briefly after a still: the next one then starts at once.
+- (void)reconcileCapture {
+    if(_videoPeer || !_stills.empty() || nowNs()<_stillsUntil) [_capture start];else [_capture stop];
+}
 - (BOOL)owned:(MirrorConnection*)peer command:(Command)command {
     if(!_lease.touch(peer.identity,nowNs())) {
         [self error:peer request:command.request code:2 text:"Acquire input ownership first"];return NO;
@@ -147,7 +155,8 @@ struct PendingStill { uint32_t request; uint64_t started; };
     case Subscribe:required=4;break;case Pointer:required=16;break;
     case Key:required=12;break;case Button:required=8;break;
     case Ping:required=p.size();break;
-    case RequestKeyframe:case RequestStill:case GetGeometry:case AcquireInput:
+    case RequestStill:required=p.empty()?0:12;break;
+    case RequestKeyframe:case GetGeometry:case AcquireInput:
     case ReleaseInput:case GetStats:break;
     default:[self error:peer request:id code:1 text:"Unknown command"];return;
     }
@@ -171,7 +180,15 @@ struct PendingStill { uint32_t request; uint64_t started; };
         _forceKeyframe=YES;_forceCapture=YES;[self ack:peer request:id];return;
     case RequestStill:
         if(_stills.count(peer.identity)) { [self error:peer request:id code:2 text:"Still request already pending"];return; }
-        _stills[peer.identity]={id,nowNs()};[self reconcileCapture];return;
+        if(!p.empty() && read32(p.data())!=StillPng) {
+            [self error:peer request:id code:1 text:"Unknown still encoding"];return;
+        }
+        _stills[peer.identity]={id,nowNs(),!p.empty(),p.empty()?0:read64(p.data()+4)};
+        _stillsUntil=nowNs()+5*NSEC_PER_SEC;[self reconcileCapture];
+        // Without recent display ticks the screen may be off; then the tick (or the
+        // capture timeout) answers instead of presenting stale pixels as current.
+        if(_capture.live) [self captureStills];
+        return;
     case GetGeometry:[self geometryTo:peer request:id];return;
     case AcquireInput:
         if(_lease.acquire(peer.identity,nowNs())) [self ack:peer request:id];
@@ -255,25 +272,67 @@ struct PendingStill { uint32_t request; uint64_t started; };
     [self reconcileCapture];
 }
 - (void)deliverStill:(MirrorFramePtr)frame {
-    CVPixelBufferRef pixels=frame->pixels();
-    CVReturn status=CVPixelBufferLockBaseAddress(pixels,kCVPixelBufferLock_ReadOnly);
-    Bytes b;
-    if(status==kCVReturnSuccess) {
-        b.reserve(24+size_t(_geometry.width)*_geometry.height*4);
-        for(auto x:{_geometry.generation,_geometry.width,_geometry.height,_geometry.turns}) put32(b,x);
-        put64(b,frame->pts);
-        auto source=static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(pixels));
-        size_t stride=CVPixelBufferGetBytesPerRow(pixels),row=size_t(_geometry.width)*4;
-        for(uint32_t y=0;y<_geometry.height;++y) b.insert(b.end(),source+y*stride,source+y*stride+row);
-        CVPixelBufferUnlockBaseAddress(pixels,kCVPixelBufferLock_ReadOnly);
-    }
-    for(auto [identity,request]:_stills) {
-        MirrorConnection *peer=_peers[@(identity)];
-        if(!peer) continue;
-        if(status==kCVReturnSuccess) [peer send:Still request:request.request payload:b];
-        else [self error:peer request:request.request code:4 text:"Lossless capture unavailable"];
-    }
+    _stillPts=frame->pts;_stillDirty=frame->dirty;_stillGeneration=_geometry.generation;
+    const Geometry geometry=_geometry;
+    auto png=std::make_shared<std::vector<std::pair<MirrorConnection*,uint32_t>>>();
+    auto raw=std::make_shared<std::vector<std::pair<MirrorConnection*,uint32_t>>>();
+    for(auto& [identity,still]:_stills)
+        if(MirrorConnection *peer=_peers[@(identity)]) (still.png?png:raw)->push_back({peer,still.request});
     _stills.clear();
+    __weak MirrorServer *weak=self;
+    // The frame's surface lease moves with it, so main keeps capturing video meanwhile.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0),^{
+        CVPixelBufferRef pixels=frame->pixels();
+        const BOOL locked=CVPixelBufferLockBaseAddress(pixels,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess;
+        auto source=locked?static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(pixels)):nullptr;
+        const size_t stride=CVPixelBufferGetBytesPerRow(pixels);
+        MirrorServer *server=weak;
+        if(!png->empty()) {
+            StillPNG still;still.pixels=source;still.stride=stride;still.geometry=geometry;
+            Bytes b=[server stillHeader:geometry pts:frame->pts encoding:StillPng];
+            const bool encoded=source && still.encode(b,[](size_t count,auto body) {
+                const auto *run=&body;
+                dispatch_apply(count,dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0),^(size_t i){ (*run)(i); });
+            });
+            for(auto& [peer,request]:*png) {
+                if(encoded) [peer send:StillImage request:request payload:b];
+                else [server error:peer request:request code:4 text:"Lossless capture unavailable"];
+            }
+        }
+        if(!raw->empty()) {
+            Bytes b;
+            if(source) {
+                const size_t row=size_t(geometry.width)*4;b.reserve(24+row*geometry.height);
+                for(auto x:{geometry.generation,geometry.width,geometry.height,geometry.turns}) put32(b,x);
+                put64(b,frame->pts);
+                for(uint32_t y=0;y<geometry.height;++y) b.insert(b.end(),source+y*stride,source+y*stride+row);
+            }
+            for(auto& [peer,request]:*raw) {
+                if(source) [peer send:Still request:request payload:b];
+                else [server error:peer request:request code:4 text:"Lossless capture unavailable"];
+            }
+        }
+        if(locked) CVPixelBufferUnlockBaseAddress(pixels,kCVPixelBufferLock_ReadOnly);
+    });
+}
+- (void)captureStills {
+    if(_stillPts && _stillGeneration==_geometry.generation && _capture.dirtyCount==_stillDirty) {
+        for(auto it=_stills.begin();it!=_stills.end();) {
+            if(!it->second.png || it->second.known!=_stillPts) { ++it;continue; }
+            [_peers[@(it->first)] send:StillImage request:it->second.request
+                payload:[self stillHeader:_geometry pts:_stillPts encoding:StillUnchanged]];
+            it=_stills.erase(it);
+        }
+    }
+    if(_stills.empty()) return;
+    auto frame=[_capture captureForced:YES];
+    if(!frame) return; // Every surface is leased; the next tick retries.
+    [self deliverStill:frame];
+    if(_videoPeer) _forceCapture=YES; // The still consumed dirty pixels video has not sent.
+}
+- (Bytes)stillHeader:(Geometry)geometry pts:(uint64_t)pts encoding:(uint32_t)encoding {
+    Bytes b;for(auto x:{geometry.generation,geometry.width,geometry.height,geometry.turns}) put32(b,x);
+    put64(b,pts);put32(b,encoding);return b;
 }
 - (void)encoded:(std::shared_ptr<MirrorEncoded>)frame status:(int)status {
     auto& timing=_frameTimings.append(frame->timing);
@@ -303,7 +362,9 @@ struct PendingStill { uint32_t request; uint64_t started; };
     uint64_t now=nowNs();
     if(_lease.expired(now)) { [self releaseHeld];_lease.release(_lease.owner()); }
     for(MirrorConnection *peer in _peers.allValues) {
-        if(_progress[peer.identity].stalled(peer.queuedBytes,peer.bytesWritten,now)) [peer close];
+        if(_progress[peer.identity].stalled(peer.queuedBytes,peer.bytesWritten,now)) {
+            NSLog(@"Peer %llu dropped: stopped reading",peer.identity);[peer close];
+        }
     }
     for(auto it=_stills.begin();it!=_stills.end();) {
         if(now-it->second.started<3*NSEC_PER_SEC) { ++it;continue; }

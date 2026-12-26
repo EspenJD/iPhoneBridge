@@ -21,6 +21,7 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     CADisplayLink *_displayLink;
     void (^_tick)(void);
     CFIndex _lastDirty;
+    uint64_t _lastTick;
     BOOL _haveFrame;
     int _fps;
     ipbm::CaptureSchedule _schedule;
@@ -74,13 +75,13 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
 }
 - (void)stop {
     _schedule.stop();
-    [_displayLink invalidate]; _displayLink=nil;
+    [_displayLink invalidate]; _displayLink=nil;_lastTick=0;
     if(_wakeTimer) dispatch_source_cancel(_wakeTimer);
     _wakeTimer=nil;
 }
 - (void)tick:(CADisplayLink*)sender {
     if(sender!=_displayLink) return;
-    ++_timing.displayTicks;
+    ++_timing.displayTicks;_lastTick=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     _schedule.request();
     [self attemptTick];
 }
@@ -101,6 +102,8 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     dispatch_source_set_timer(_wakeTimer,DISPATCH_TIME_FOREVER,DISPATCH_TIME_FOREVER,0);
     if(_tick) _tick();
 }
+- (BOOL)live { return _lastTick && clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-_lastTick<100000000; }
+- (CFIndex)dirtyCount { return CARenderServerGetDirtyFrameCount(nullptr); }
 - (MirrorFramePtr)captureForced:(BOOL)force {
     const uint64_t began=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     CFIndex dirty=CARenderServerGetDirtyFrameCount(nullptr);
@@ -109,7 +112,7 @@ extern "C" void CARenderServerRenderDisplay(kern_return_t,CFStringRef,IOSurfaceR
     std::shared_ptr<MirrorSurface> slot;
     for (auto& candidate:_surfaces) if(candidate->claim()) { slot=candidate; break; }
     if (!slot) { ++_timing.noSurface;return {}; } // Never write a retained surface.
-    auto frame=std::make_shared<MirrorFrame>(); frame->surface=slot;
+    auto frame=std::make_shared<MirrorFrame>(); frame->surface=slot;frame->dirty=dirty;
     frame->timing.captureBegin=began;frame->timing.dirtyRead=checked;
     // Render only into the claimed BGRA surface; the frame retains its lease
     // through encoder completion. No intermediate surface or transfer is needed.

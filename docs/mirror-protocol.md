@@ -10,7 +10,8 @@ Every message is `u32 body_length | u8 type | u8 flags | u16 reserved |
 u32 request_id | payload`. Body length includes the eight-byte message header,
 excludes its own four bytes, and is bounded to 8..16777216. Reserved and flags
 must be zero in v1. Request IDs are nonzero for client requests and echoed in
-responses. Unsolicited server messages use zero. Reject invalid lengths before
+responses. Unsolicited server messages use zero.
+HELLO capability bits: 1|2|4 are video, raw stills and input; 8 is STILL_IMAGE. Reject invalid lengths before
 allocating; handle partial reads/writes. Unknown commands produce ERROR.
 VIDEO access units contain at most 1,024 NAL units; each NAL includes its
 two-byte HEVC header. This bounds parser work as well as payload size.
@@ -27,7 +28,7 @@ supported, even when the phone's independent USB screenshots are tagged P3.
 
 | Type | Name | Payload |
 | --- | --- | --- |
-| 1 | HELLO (server) | `"IPBM" u16 version=1 u16 capabilities=7 u32 portrait_width u32 portrait_height u32 quarter_turns u32 generation` |
+| 1 | HELLO (server) | `"IPBM" u16 version=1 u16 capabilities u32 portrait_width u32 portrait_height u32 quarter_turns u32 generation` |
 | 2 | FORMAT (server) | `u32 generation u32 codec='hvc1' u32 portrait_width u32 portrait_height u32 quarter_turns u32 parameter_count`, then each parameter `u32 length bytes` (VPS,SPS,PPS); NAL length field is always 4 bytes |
 | 3 | VIDEO (server) | `u32 generation u64 pts_ns u32 keyframe` followed by VT's four-byte-length-prefixed NAL units |
 | 4 | STILL (server) | `u32 generation u32 portrait_width u32 portrait_height u32 quarter_turns u64 pts_ns` then tightly packed BGRA pixels, no row padding |
@@ -36,9 +37,10 @@ supported, even when the phone's independent USB screenshots are tagged P3.
 | 7 | ERROR (server) | `u32 code` then UTF-8 diagnostic; codes 1 malformed, 2 busy, 3 stale geometry, 4 unavailable |
 | 8 | PONG (server) | echoed PING payload |
 | 9 | STATS (server response) | UTF-8 JSON object, bounded to 64 KiB |
+| 10 | STILL_IMAGE (server) | `u32 generation u32 portrait_width u32 portrait_height u32 quarter_turns u64 pts_ns u32 encoding`; encoding 1 is followed by a complete display-oriented sRGB PNG, encoding 0 (unchanged) by nothing |
 | 16 | SUBSCRIBE | `u32 enabled` (0/1); ACK then FORMAT + keyframe; only one video subscriber permitted |
 | 17 | REQ_KEYFRAME | empty; ACK; forces a new capture even on static screen |
-| 18 | REQ_STILL | empty; fresh STILL response on a following capture tick, including when screen dirty count did not change |
+| 18 | REQ_STILL | empty: fresh STILL, including when the screen dirty count did not change. `u32 encoding=1 u64 known_pts`: STILL_IMAGE; unchanged when the still captured at `known_pts` is the latest one and the display has not updated since. Captures at once while the display is refreshing, otherwise on its next tick |
 | 19 | GET_GEOMETRY | empty; GEOMETRY response |
 | 20 | ACQUIRE_INPUT | empty; ACK grants connection-exclusive input ownership, ERROR busy otherwise |
 | 21 | RELEASE_INPUT | empty; release all held input owned by this connection, ACK |

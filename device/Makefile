@@ -6,6 +6,7 @@ trollvncserver_USE_MODULES := 0
 trollvncserver_FILES := src/main.mm src/MirrorServer.mm src/MirrorConnection.mm src/MirrorCapture.mm src/MirrorInput.mm src/HEVCEncoder.mm src/OhMyJetsam.mm
 trollvncserver_CFLAGS := -fobjc-arc -Iinclude -Ivendor -Wall -Wextra
 trollvncserver_CCFLAGS := -std=c++20
+trollvncserver_LIBRARIES := z
 trollvncserver_FRAMEWORKS := Foundation UIKit QuartzCore CoreGraphics CoreVideo CoreMedia IOSurface IOKit VideoToolbox
 trollvncserver_PRIVATE_FRAMEWORKS := FrontBoardServices
 trollvncserver_CODESIGN_FLAGS := -Strollvncserver.entitlements
