@@ -29,9 +29,9 @@ than today, on a warm phone, indefinitely.
 ## Current state
 
 - Branch `fix/capture-rate-governor`, three commits, **not merged, not pushed**:
-  - `f29b722` fix: capture-rate governor (the shipped improvement below)
-  - `7a34a18` docs: hardware encode feasibility
-  - `c4dec16` docs: hardware output decodes as valid video
+  - `a277fbe` fix: capture-rate governor (the shipped improvement below)
+  - `116bcc2` docs: hardware encode feasibility
+  - `57d4197` docs: hardware output decodes as valid video
 - Deployed phone daemon: `a3fd78d1…` (governor build). Bridge healthy.
 - Tests green: 78 Python (`.venv/bin/python -m unittest discover -s tests`),
   74 Node (`node --test viewer/*.test.mjs`). CI also runs `swift build -c release`.

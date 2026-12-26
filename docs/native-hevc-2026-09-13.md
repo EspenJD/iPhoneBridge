@@ -287,7 +287,7 @@ Historical baselines live in the original checkout's corresponding directory.
 
 ## Committed source and rebuild checks
 
-The native refactor was committed as `4d616d1`. The final device source package
+The native refactor was committed as `e091a08`. The final device source package
 staged and rebuilt offline successfully, and the 158-file Mac dependency-source
 inventory passed its current runtime/source preflight. The initial committed
 phone rebuild (`458b7257…`) and offline rebuild have different whole-file hashes

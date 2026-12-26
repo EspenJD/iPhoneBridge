@@ -1,6 +1,6 @@
 # Native mirror implementation and qualification
 
-Implementation branch: `refactor/native-hevc-mirror`, based on `86276b4` including
+Implementation branch: `refactor/native-hevc-mirror`, based on `ba31734` including
 the capture governor fix. The original checkout and working governor artifacts
 are retained as a rollback and baseline; its bridge is stopped while the native
 candidate owns the phone connection. No merge to main is required to stage this work.
