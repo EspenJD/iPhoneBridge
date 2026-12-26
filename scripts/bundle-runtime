@@ -70,6 +70,18 @@ def require_native_payload(manifest):
         raise RuntimeError("App bundle requires a verified native daemon payload; run stage-device-release")
 
 
+def compile_python(contents, version):
+    """Ship bytecode: the sealed bundle can never write its own, and compiling took most of each start."""
+    resources = contents / "Resources"
+    trees = [resources / "bridge", resources / "runtime/python/lib" / version]
+    for tree in trees:
+        # Paths inside the bytecode stay relative to the bundle, never to the build host.
+        run(sys.executable, "-m", "compileall", "-q", "-j", "0", "-s", str(resources),
+            "--invalidation-mode", "unchecked-hash", str(tree))
+    release = runpy.run_path(str(ROOT / 'scripts/package-release'))
+    return release['verify_bytecode'](trees, sys.implementation.cache_tag)
+
+
 def python_inventory(python, version, contents):
     """Record copied packages and their notices, including wheel-native libraries."""
     python, contents = python.resolve(), contents.resolve()
@@ -315,6 +327,7 @@ def main():
     shutil.copy2(ROOT / "THIRD_PARTY.md", licenses / "THIRD_PARTY.md")
     python, version = copy_python(contents)
     python_packages = python_inventory(python, version, contents)
+    compiled = compile_python(contents, version)
     usb = copy_usb(contents)
     helper = contents / "Helpers/bridge"
     launcher = contents / "Resources/bridge-launcher"
@@ -335,7 +348,7 @@ def main():
               "mirror_protocol": "IPBM/1", "python_packages": python_packages,
               "device_sha256": manifest["binary"]["sha256"],
               "usb": usb, "audited_macho_files": binaries, "signed_macos_files": signed,
-              "python_runtime": "Resources/runtime/python"}
+              "python_runtime": "Resources/runtime/python", "python_bytecode_files": compiled}
     release = runpy.run_path(str(ROOT / 'scripts/package-release'))
     if release['project_source_hashes'](ROOT) != identity['project_files_sha256']:
         raise RuntimeError('Project source changed during runtime assembly')

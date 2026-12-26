@@ -3,6 +3,7 @@
 import argparse
 import ast
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -242,6 +243,24 @@ def verify_source_inventory(folder):
             raise RuntimeError(f'Changed corresponding source: {folder.name}/{name}')
 
 
+def verify_bytecode(trees, tag):
+    """Every bundled module has bytecode made from exactly the source next to it."""
+    count = 0
+    for tree in trees:
+        sources = {path for path in tree.rglob('*.py') if path.is_file()}
+        compiled = {path: path.parent.parent / (path.name.removesuffix(f'.{tag}.pyc') + '.py')
+                    for path in tree.rglob('*.pyc')}
+        if not sources or set(compiled.values()) != sources or len(compiled) != len(sources):
+            raise RuntimeError(f'Bundled Python and its bytecode differ: {tree}')
+        for path, source in compiled.items():
+            header = path.read_bytes()[:16]
+            # Flag 1 marks a hash-based file that Python loads without rereading the source.
+            if header[4:8] != b'\x01\0\0\0' or header[8:] != importlib.util.source_hash(source.read_bytes()):
+                raise RuntimeError(f'Bundled bytecode was not made from its source: {path}')
+        count += len(compiled)
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-ref', required=True, help='Reviewed public Git commit or tag')
@@ -271,6 +290,10 @@ def main():
             or sha(app / 'Contents/Resources/device/device-session.sh') != device_manifest['script_sha256']):
         raise RuntimeError('Bundled device payload differs from the source/runtime manifests')
     verify_runtime_sources(runtime, source_root / 'macos', files)
+    major, minor = runtime['python_version'].split('.')[:2]
+    resources = app / 'Contents/Resources'
+    verify_bytecode([resources / 'bridge', resources / f'runtime/python/lib/python{major}.{minor}'],
+                    f'cpython-{major}{minor}')
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
     output = ROOT / 'work/releases' / ('v' + version)
     output.mkdir(parents=True, exist_ok=True)

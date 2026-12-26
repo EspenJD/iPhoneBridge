@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import py_compile
 import runpy
 import shutil
 import subprocess
@@ -165,6 +166,11 @@ class ReleaseIdentityTests(unittest.TestCase):
         self.write(app, 'Contents/Resources/device/device-session.sh', self.files['iphonebridge/device-session.sh'])
         self.json(app, 'Contents/Resources/runtime-manifest.json', self.runtime)
         self.write(app, 'Contents/Info.plist', plistlib.dumps({'CFBundleShortVersionString': '0.3.0'}))
+        minor = self.runtime['python_version'].split('.')[1]
+        for tree in ('bridge/iphonebridge', f'runtime/python/lib/python3.{minor}'):
+            module = self.write(app, f'Contents/Resources/{tree}/module.py', b'value = 1\n')
+            py_compile.compile(module, module.parent / f'__pycache__/module.cpython-3{minor}.pyc', doraise=True,
+                               invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
         self.json(self.source, 'build-manifest.json', self.device)
         self.json(self.source, 'SHA256SUMS.json', {
             path.relative_to(self.source).as_posix(): PACKAGE['sha'](path)

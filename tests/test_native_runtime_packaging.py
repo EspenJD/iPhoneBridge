@@ -2,11 +2,13 @@
 from pathlib import Path
 import runpy
 import shutil
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = runpy.run_path(str(ROOT / "scripts/bundle-runtime"))
+PACKAGE = runpy.run_path(str(ROOT / "scripts/package-release"))
 
 
 class NativeRuntimePackagingTests(unittest.TestCase):
@@ -52,6 +54,30 @@ class NativeRuntimePackagingTests(unittest.TestCase):
         actual = {path.relative_to(bridge).as_posix() for path in bridge.rglob("*") if path.is_file()}
         self.assertEqual(actual, {"iphonebridge/control.py", "iphonebridge/mirror_protocol.py",
                                   "fixtures/latency.html"})
+
+    def test_bundled_bytecode_matches_its_source_and_names_no_build_path(self):
+        resources = self.contents / "Resources"
+        modules = [resources / "bridge/iphonebridge/control.py", resources / "bridge/iphonebridge/__init__.py",
+                   resources / "runtime/python/lib" / self.version / "json/decoder.py"]
+        for module in modules:
+            self.write(module, "def where():\n    raise ValueError\n")
+        self.assertEqual(BUNDLE["compile_python"](self.contents, self.version), 3)
+        tag = sys.implementation.cache_tag
+        compiled = [module.parent / "__pycache__" / f"{module.stem}.{tag}.pyc" for module in modules]
+        for path in compiled:
+            self.assertNotIn(str(self.root).encode(), path.read_bytes())
+        self.assertIn(b"bridge/iphonebridge/control.py", compiled[0].read_bytes())
+
+        def verify():
+            return PACKAGE["verify_bytecode"]([resources / "bridge"], tag)
+
+        self.assertEqual(verify(), 2)
+        self.write(modules[0], "changed = True\n")
+        with self.assertRaisesRegex(RuntimeError, "not made from its source"):
+            verify()
+        self.write(resources / "bridge/iphonebridge/extra.py", "")
+        with self.assertRaisesRegex(RuntimeError, "its bytecode differ"):
+            verify()
 
     def test_all_pillow_native_notices_and_runtime_notices_are_recorded(self):
         self.prepare_runtime()
