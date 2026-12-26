@@ -2,6 +2,18 @@
 
 ## Native HEVC — Unreleased development branch
 
+- Connect in one SSH session that checks the hashes of the files already on the phone and
+  starts them; files are sent only when the build changed. Connecting takes 0.5 s
+  instead of 3.3 s, `status` 13 ms instead of 71 ms, `health` 0.09 s instead of 0.5 s.
+- Encode agent screenshots as PNG on the phone, on all cores, and skip the transfer when
+  the screen has not changed: 38 ms instead of 388 ms, or 3 ms for an unchanged screen.
+- Notice a screen change within about 4 ms while something is happening, and keep the
+  encoder at full speed between sparse frames, so a lone change reaches the USB link
+  sooner.
+- Ship verified bytecode in the app bundle. Its command-line helper starts in 43 ms
+  instead of 138 ms and its MCP server in 0.22 s instead of 0.63 s.
+- Fix a connection dropped with "invalid or excessive requests" when two clients sent
+  commands at the same moment.
 - Share one data directory between the app and source checkouts, so a session
   started from any checkout or agent is seen, attributed, and recovered by every
   other instance instead of blocking it with "USB port 15422 belongs to an

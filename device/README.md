@@ -2,22 +2,23 @@
 
 The daemon serves IPBM v1 on loopback. SSH owns its session and authentication.
 It captures native portrait IOSurfaces, encodes HEVC through VideoToolbox, and sends
-lossless BGRA stills on separate control connections. Three owned capture surfaces remain
+lossless stills, encoded as PNG on the phone, on separate control connections. Three owned capture surfaces remain
 leased until VideoToolbox finishes consuming them. No non-platform libraries link
 into the binary.
 
-The intended encoder path uses platform hardware acceleration. The daemon keeps
-VideoToolbox's default encoder selection; it does not require or verify hardware
-selection at runtime. A probe on the qualified iOS 15.1.1 phone returned encoder ID
-`com.apple.videotoolbox.videoencoder.hevc`, but its encoder-list entry did not
-provide a Boolean hardware flag. That result leaves hardware selection unverified;
-the experiment requiring that metadata was rejected and removed. Production
-GET_STATS does not include the experiment's encoder-identity fields.
+The daemon keeps VideoToolbox's default encoder selection and does not check it at
+runtime. A session created the same way by a separate probe on the qualified iOS 15.1.1
+phone reported `UsingHardwareAcceleratedVideoEncoder = 1`, so that selection is the
+hardware encoder. `RealTime` is off on purpose: with it on, the encoder clocks down to
+the arrival rate and a lone frame after an idle period takes 23 ms instead of 16 ms.
+The bitstream is identical either way.
 
 The renderer writes directly into a claimed BGRA destination IOSurface. Its
 dimensions, aligned row stride and sRGB properties match the previous intermediate
-render surface; the separate accelerator transfer is removed. Dirty-frame gating,
-capture scheduling and the three surface leases remain unchanged. Before promotion,
+render surface; the separate accelerator transfer is removed. For 250 ms after input or
+a screen change the daemon reads the render server's dirty counter every 4 ms, so a
+change is captured when it happens and not on the next display tick; a check that finds
+nothing new returns its capture slot, and a static screen costs nothing. Before promotion,
 compare exact static STILL pixels against the transfer-path baseline, then qualify
 input timings and sustained video for coherent frames, color and throughput.
 

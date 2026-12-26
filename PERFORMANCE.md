@@ -2,6 +2,49 @@
 
 Current implementation and qualification: [2026-09-13 native trials](docs/native-hevc-2026-09-13.md). The native path uses VideoToolbox HEVC encoding and direct hardware decode/display. Its evidence distinguishes delivered video, decoded barcode pixels, display submissions and physical scanout, including the limits of encoder hardware identification on iOS 15.1.1.
 
+# Performance pass — 2026-12-26
+
+Measured on the qualified iPhone over USB, with a game on screen that draws 30 fps.
+No input was sent, so input-to-pixel latency was not measured again.
+
+| What | Before | After | Factor |
+| --- | ---: | ---: | ---: |
+| Agent screenshot, unchanged screen, same process | 388 ms | 3.0 ms | 130x |
+| Agent screenshot, changed screen | 388 ms | 38–42 ms | 9–10x |
+| `./bridge screenshot`, whole process | about 430 ms | 80 ms | 5x |
+| `connect`, build already on the phone | 3.25 s | 0.48 s | 6.7x |
+| `connect`, new build to send | 3.25 s | 1.5 s | 2.1x |
+| `stop` | 976 ms | 570 ms | 1.7x |
+| `status`, inside the process | 71 ms | 13 ms | 5.5x |
+| `health`, inside the process | 482 ms | 93 ms | 5.2x |
+| Bundled helper, `status` process | 138 ms | 43 ms | 3.2x |
+| Bundled MCP server, start to first reply | 630 ms | 224 ms | 2.8x |
+| Phone pipeline, capture to queued, median | 25 ms | 20 ms | 1.25x |
+
+The bundled rows compare the same code with and without bytecode, in a copy of the
+bundled runtime. Daemon CPU while streaming is 7.2 % of one core, against 3.7 % without
+the 4 ms change polling; idle stays at 0 %.
+
+Five minutes of continuous streaming held 29.8–30.0 fps in every 30-second window, with
+the pipeline median at 19.9–20.7 ms and thermal state 0 throughout. That run used 30 fps
+content; sustained 60 fps content was not run again.
+
+What limits the rest:
+
+- The stream already runs at about 59 fps against its 60 fps cap.
+- About 45–56 ms of the 94 ms input latency measured in September is iOS and the page
+  reacting. Encoding takes 12–16 ms in fixed hardware.
+- USB 2 carries about 45 MB/s through SSH, whatever cipher is used.
+- An SSH session takes about 265 ms, of which 143 ms is the phone starting `sshd`.
+  `connect` and `stop` each need one.
+
+Tried and not adopted: `PrioritizeEncodingSpeedOverQuality` saves another 2–2.5 ms per
+frame, but costs 0.04–0.19 dB PSNR and 40–50 % more data. NV12 input, colour properties
+and `ExpectedFrameRate` gave nothing usable. Low-latency HEVC sessions cannot be created
+on this iOS version.
+
+# Earlier RFB/JPEG implementation
+
 The material below records the earlier RFB/JPEG/WebKit implementation. Its performance numbers and tuning recommendations are historical, not native defaults.
 
 # Sustained-speed repair: capture pacing — 2026-09-12
