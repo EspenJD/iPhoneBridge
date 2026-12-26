@@ -15,9 +15,35 @@ static ipbm::Bytes readBytes(int socket,size_t count) {
     while(offset<count) { auto n=recv(socket,bytes.data()+offset,count-offset,0);assert(n>0);offset+=n; }
     return bytes;
 }
+// Commands wait on main while other peers' readers reuse the same worker stacks;
+// each must still run as the connection that received it.
+static int interleavedPeers() {
+    constexpr int Count=24;
+    __block int handled=0;
+    NSMutableArray *peers=[NSMutableArray array];
+    for(int i=1;i<=Count;++i) {
+        int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
+        MirrorConnection *peer=[[MirrorConnection alloc] initWithSocket:sockets[0] identity:uint64_t(i)
+            command:^(MirrorConnection *p,ipbm::Command command) {
+                assert(p.identity==command.request && p.identity==ipbm::read32(command.payload.data()));
+                if(++handled==Count*2) exit(0);
+            } closed:^(MirrorConnection *) { assert(!"peer closed"); }];
+        [peers addObject:peer];[peer start];
+        ipbm::Bytes payload;ipbm::put32(payload,uint32_t(i));
+        for(int copy=0;copy<2;++copy) {
+            auto bytes=ipbm::message(ipbm::Ping,uint32_t(i),payload);
+            assert(::send(sockets[1],bytes.data(),bytes.size(),0)==ssize_t(bytes.size()));
+            usleep(2000);
+        }
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{ exit(9); });
+    CFRunLoopRun();return 3;
+}
 int main(int argc,char**argv) {
     @autoreleasepool {
-        assert(argc==2);int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
+        assert(argc==2);
+        if(std::string(argv[1])=="interleaved") return interleavedPeers();
+        int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
         int clientSocket=sockets[1];
         std::string mode=argv[1];bool bounded=mode=="bounded",paced=mode=="paced",stopped=mode=="stopped";
         uint64_t began=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);

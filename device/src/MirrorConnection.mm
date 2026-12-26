@@ -15,7 +15,7 @@
     std::atomic<bool> _closedFlag;
     std::atomic<size_t> _bytes,_commands;
     std::atomic<uint64_t> _written;
-    std::deque<ipbm::Bytes> _out;
+    std::deque<std::shared_ptr<const ipbm::Bytes>> _out;
     size_t _offset;
     ipbm::RequestParser _parser;
     void (^_command)(MirrorConnection*,ipbm::Command);
@@ -44,9 +44,14 @@
         __weak MirrorConnection *weak=self;
         dispatch_source_set_event_handler(self->_reader,^{ [weak readAvailable]; });
         dispatch_source_set_event_handler(self->_writer,^{ [weak writeAvailable]; });
-        // Read source exclusively owns closing the fd, after all source activity stops.
+        // accept() reuses a closed descriptor at once, so close it only after BOTH
+        // sources have released it; otherwise a new peer inherits a stale registration.
         int fd=self->_socket;
-        dispatch_source_set_cancel_handler(self->_reader,^{ ::close(fd); });
+        dispatch_group_t sources=dispatch_group_create();
+        dispatch_group_enter(sources);dispatch_group_enter(sources);
+        dispatch_source_set_cancel_handler(self->_reader,^{ dispatch_group_leave(sources); });
+        dispatch_source_set_cancel_handler(self->_writer,^{ dispatch_group_leave(sources); });
+        dispatch_group_notify(sources,self->_queue,^{ ::close(fd); });
         dispatch_resume(self->_reader);
     });
 }
@@ -57,33 +62,39 @@
         if(size<0 && errno==EINTR) continue;
         if(size<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) return;
         if(size<=0) { [self close]; return; }
-        BOOL valid=_parser.feed(data,size,[&](ipbm::Command command) {
+        // Never capture self by reference here: the block below outlives this stack frame,
+        // and a reused frame would then run the command as another peer.
+        MirrorConnection *peer=self;
+        BOOL valid=_parser.feed(data,size,[peer](ipbm::Command command) {
             command.receivedNs=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-            if(_commands.fetch_add(1)>=ipbm::MaxPendingCommands) { --_commands; return false; }
+            if(peer->_commands.fetch_add(1)>=ipbm::MaxPendingCommands) { --peer->_commands; return false; }
+            MirrorConnection *owner=peer;
             dispatch_async(dispatch_get_main_queue(),^{
-                if(!self.closed && self->_command) self->_command(self,command);
-                --self->_commands;
+                if(!owner.closed && owner->_command) owner->_command(owner,command);
+                --owner->_commands;
             }); return true;
         });
-        if(!valid) { [self close]; return; }
+        if(!valid) { NSLog(@"Peer %llu dropped: invalid or excessive requests",_identity);[self close]; return; }
     }
 }
 - (BOOL)send:(ipbm::Type)type request:(uint32_t)request payload:(const ipbm::Bytes&)payload {
     if(self.closed || payload.size()>ipbm::MaxBody-8) return NO;
-    auto message=ipbm::message(type,request,payload);
-    size_t reserved=_bytes.fetch_add(message.size());
-    if(reserved+message.size()>ipbm::MaxQueuedBytes) {
-        _bytes.fetch_sub(message.size()); [self close]; return NO;
+    // Blocks and the queue share one buffer; large stills are never copied again.
+    auto message=std::make_shared<const ipbm::Bytes>(ipbm::message(type,request,payload));
+    size_t reserved=_bytes.fetch_add(message->size());
+    if(reserved+message->size()>ipbm::MaxQueuedBytes) {
+        _bytes.fetch_sub(message->size());
+        NSLog(@"Peer %llu dropped: outgoing queue is full",_identity);[self close]; return NO;
     }
     dispatch_async(_queue,^{
-        if(self.closed) { self->_bytes.fetch_sub(message.size()); return; }
+        if(self.closed) { self->_bytes.fetch_sub(message->size()); return; }
         self->_out.push_back(message); [self writeAvailable];
     }); return YES;
 }
 - (void)writeAvailable {
     size_t burst=0;
     while(!_out.empty() && !self.closed && burst<256*1024) {
-        auto& bytes=_out.front();
+        const auto& bytes=*_out.front();
         ssize_t size=::send(_socket,bytes.data()+_offset,bytes.size()-_offset,0);
         if(size<0 && errno==EINTR) continue;
         if(size<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
@@ -108,7 +119,7 @@
         else ::close(self->_socket);
         self->_socket=-1;
         size_t abandoned=0;
-        for(const auto& bytes:self->_out) abandoned+=bytes.size();
+        for(const auto& bytes:self->_out) abandoned+=bytes->size();
         abandoned-=self->_offset;
         self->_bytes.fetch_sub(abandoned);
         self->_out.clear(); self->_offset=0;

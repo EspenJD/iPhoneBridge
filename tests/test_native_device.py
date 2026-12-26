@@ -70,7 +70,7 @@ class NativeDeviceTests(unittest.TestCase):
                         str(ROOT / 'device/src/MirrorConnection.mm'),
                         str(ROOT / 'tests/native_connection_harness.mm'), '-o', str(binary)],
                        check=True, timeout=30)
-        for mode in ('fragmented', 'bounded', 'paced', 'stopped'):
+        for mode in ('interleaved', 'fragmented', 'bounded', 'paced', 'stopped'):
             with self.subTest(mode=mode):
                 subprocess.run([str(binary), mode], check=True, timeout=10)
 
